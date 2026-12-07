@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}识别记录{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <span>📋 识别记录</span>
+        <div>
+            <input id="search" class="form-control form-control-sm d-inline-block" style="width:160px" placeholder="搜索编号/姓名">
+            <select id="filter-result" class="form-select form-select-sm d-inline-block" style="width:140px">
+                <option value="">全部结果</option>
+                <option value="success">识别成功</option>
+                <option value="low">相似度偏低</option>
+                <option value="unmatched">未查询到</option>
+                <option value="no_face">无脸</option>
+                <option value="multi_face">多张脸</option>
+                <option value="too_small">人脸过小</option>
+            </select>
+            <button class="btn btn-primary btn-sm" onclick="refresh()">🔍</button>
+        </div>
+    </div>
+    <div class="card-body p-0">
+        <table class="table table-hover align-middle mb-0">
+            <thead class="table-light">
+                <tr>
+                    <th>ID</th><th>抓拍图</th><th>匹配人员</th><th>结果</th>
+                    <th>距离</th><th>识别时间</th>
+                </tr>
+            </thead>
+            <tbody id="tbody"></tbody>
+        </table>
+    </div>
+    <div class="card-footer d-flex justify-content-between align-items-center">
+        <span id="page-info" class="text-muted small"></span>
+        <nav><ul class="pagination mb-0" id="pager"></ul></nav>
+    </div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+let currentPage = 1;
+const pageSize = 15;
+const resultMap = {
+    success: ['识别成功', 'bg-success'],
+    low: ['相似度偏低', 'bg-warning'],
+    unmatched: ['未查询到', 'bg-danger'],
+    no_face: ['无脸', 'bg-secondary'],
+    multi_face: ['多张脸', 'bg-secondary'],
+    too_small: ['人脸过小', 'bg-secondary'],
+};
+
+function refresh(page) {
+    page = page || currentPage; currentPage = page;
+    const q = document.getElementById('search').value.trim();
+    const f = document.getElementById('filter-result').value;
+    let url = `/api/record/list/?page=${page}&size=${pageSize}&q=${encodeURIComponent(q)}`;
+    if (f) url += `&result=${f}`;
+    fetch(url).then(r => r.json()).then(res => {
+        if (!res.status) { alert(res.error); return; }
+        const d = res.data;
+        document.getElementById('tbody').innerHTML = d.rows.map(r => {
+            const [label, cls] = resultMap[r.result] || [r.result, 'bg-secondary'];
+            return `<tr>
+                <td>#${r.id}</td>
+                <td>${r.image ? `<img src="${r.image}" class="rounded" style="width:60px;height:60px;object-fit:cover">` : '—'}</td>
+                <td>${r.person ? `<b>${r.person.code}</b> ${r.person.name}<br><small class="text-muted">${r.person.department}</small>` : '<span class="text-muted">—</span>'}</td>
+                <td><span class="badge ${cls}">${label}</span></td>
+                <td>${r.distance !== null ? r.distance.toFixed(4) : '—'}</td>
+                <td class="text-muted small">${r.created_at}</td>
+            </tr>`;
+        }).join('');
+        document.getElementById('page-info').textContent = `共 ${d.total} 条 / 第 ${d.page} 页`;
+        const pages = Math.max(1, Math.ceil(d.total / d.page_size));
+        let pager = '';
+        for (let i = 1; i <= pages; i++)
+            pager += `<li class="page-item ${i===d.page?'active':''}"><a class="page-link" href="#" onclick="refresh(${i});return false;">${i}</a></li>`;
+        document.getElementById('pager').innerHTML = pager;
+    });
+}
+
+document.getElementById('search').addEventListener('keyup', e => { if (e.key==='Enter') refresh(1); });
+document.getElementById('filter-result').addEventListener('change', () => refresh(1));
+refresh(1);
+</script>
+{% endblock %}

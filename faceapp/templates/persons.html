@@ -1,0 +1,274 @@
+{% extends "base.html" %}
+{% block title %}人员管理{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <span>👥 人员管理</span>
+        <div>
+            <input id="search" class="form-control form-control-sm d-inline-block" style="width:200px" placeholder="搜索编号/姓名">
+            <button class="btn btn-primary btn-sm" onclick="refresh()">🔍</button>
+            <button class="btn btn-success btn-sm" onclick="openCreate()">➕ 新增人员</button>
+        </div>
+    </div>
+    <div class="card-body p-0">
+        <table class="table table-hover align-middle mb-0">
+            <thead class="table-light">
+                <tr>
+                    <th>编号</th><th>姓名</th><th>部门</th><th>状态</th>
+                    <th>人脸</th><th>创建时间</th><th style="width:280px">操作</th>
+                </tr>
+            </thead>
+            <tbody id="tbody"></tbody>
+        </table>
+    </div>
+    <div class="card-footer d-flex justify-content-between align-items-center">
+        <span id="page-info" class="text-muted small"></span>
+        <nav><ul class="pagination mb-0" id="pager"></ul></nav>
+    </div>
+</div>
+
+<!-- 新增/编辑 Modal -->
+<div class="modal fade" id="editModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="editTitle">新增人员</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="edit-id">
+                <div class="mb-2"><label class="form-label">编号</label>
+                    <input id="edit-code" class="form-control"></div>
+                <div class="mb-2"><label class="form-label">姓名</label>
+                    <input id="edit-name" class="form-control"></div>
+                <div class="mb-2"><label class="form-label">部门</label>
+                    <input id="edit-department" class="form-control"></div>
+                <div class="mb-2"><label class="form-label">状态</label>
+                    <select id="edit-status" class="form-select">
+                        <option value="active">在册</option>
+                        <option value="disabled">停用</option>
+                    </select></div>
+                <div class="mb-2"><label class="form-label">备注</label>
+                    <input id="edit-remark" class="form-control"></div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                <button class="btn btn-primary" onclick="savePerson()">保存</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 录入人脸 Modal -->
+<div class="modal fade" id="faceModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header"><h5 class="modal-title">录入人脸</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body text-center">
+                <p class="text-muted" id="faceTarget"></p>
+                <input type="hidden" id="face-person-id">
+                <video id="face-video" autoplay playsinline muted class="w-100 rounded border" style="max-height:360px;transform:scaleX(-1)"></video>
+                <canvas id="face-canvas" class="d-none"></canvas>
+                <div id="face-preview"></div>
+                <div id="face-status" class="mt-2 text-muted small">正在请求摄像头权限...</div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                <button id="btn-face-capture" class="btn btn-success" onclick="captureFace()" disabled>拍照</button>
+                <button id="btn-face-retake" class="btn btn-outline-secondary d-none" onclick="startFaceCamera()">重拍</button>
+                <button id="btn-face-register" class="btn btn-primary" onclick="registerFace()" disabled>确认录入</button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+let currentPage = 1;
+const pageSize = 10;
+
+function refresh(page) {
+    page = page || currentPage;
+    currentPage = page;
+    const q = document.getElementById('search').value.trim();
+    fetch(`/api/person/list/?page=${page}&size=${pageSize}&q=${encodeURIComponent(q)}`)
+        .then(r => r.json()).then(res => {
+            if (!res.status) { alert(res.error); return; }
+            const d = res.data;
+            const tb = document.getElementById('tbody');
+            tb.innerHTML = d.rows.map(r => `
+                <tr>
+                    <td><b>${r.code}</b></td>
+                    <td>${r.name}</td>
+                    <td>${r.department}</td>
+                    <td><span class="badge ${r.status=='active'?'bg-success':'bg-secondary'}">${r.status=='active'?'在册':'停用'}</span></td>
+                    <td id="face-cell-${r.id}">—</td>
+                    <td class="text-muted small">${r.created_at}</td>
+                    <td>
+                        <button class="btn btn-sm btn-primary" onclick="openEdit(${r.id})">✏️ 编辑</button>
+                        <button class="btn btn-sm btn-success" onclick="openFace(${r.id},'${r.code} ${r.name}')">📷 录入人脸</button>
+                        <button class="btn btn-sm btn-danger" onclick="delPerson(${r.id},'${r.code}')">🗑️ 删除</button>
+                    </td>
+                </tr>
+            `).join('');
+            document.getElementById('page-info').textContent = `共 ${d.total} 人 / 第 ${d.page} 页`;
+            renderPager(d.total, d.page, d.page_size);
+            // 异步加载每个人的人脸数量
+            d.rows.forEach(r => fetch(`/api/face/${r.id}/list/`).then(x => x.json()).then(f => {
+                const cell = document.getElementById(`face-cell-${r.id}`);
+                if (cell) cell.textContent = f.status ? `${f.data.length} 张` : '—';
+            }));
+        });
+}
+
+function renderPager(total, page, size) {
+    const pages = Math.max(1, Math.ceil(total / size));
+    let html = '';
+    for (let i = 1; i <= pages; i++) {
+        html += `<li class="page-item ${i===page?'active':''}">
+            <a class="page-link" href="#" onclick="refresh(${i});return false;">${i}</a></li>`;
+    }
+    document.getElementById('pager').innerHTML = html;
+}
+
+document.getElementById('search').addEventListener('keyup', e => { if (e.key==='Enter') refresh(1); });
+
+function openCreate() {
+    document.getElementById('editTitle').textContent = '新增人员';
+    ['edit-id','edit-code','edit-name','edit-department','edit-remark'].forEach(id => document.getElementById(id).value = '');
+    document.getElementById('edit-status').value = 'active';
+    new bootstrap.Modal(document.getElementById('editModal')).show();
+}
+
+function openEdit(id) {
+    fetch(`/api/person/${id}/`).then(r => r.json()).then(res => {
+        if (!res.status) { alert(res.error); return; }
+        const d = res.data;
+        document.getElementById('editTitle').textContent = '编辑人员';
+        document.getElementById('edit-id').value = d.id;
+        document.getElementById('edit-code').value = d.code;
+        document.getElementById('edit-name').value = d.name;
+        document.getElementById('edit-department').value = d.department;
+        document.getElementById('edit-status').value = d.status;
+        document.getElementById('edit-remark').value = d.remark;
+        new bootstrap.Modal(document.getElementById('editModal')).show();
+    });
+}
+
+function savePerson() {
+    const id = document.getElementById('edit-id').value;
+    const fd = new FormData();
+    fd.append('code', document.getElementById('edit-code').value);
+    fd.append('name', document.getElementById('edit-name').value);
+    fd.append('department', document.getElementById('edit-department').value);
+    fd.append('status', document.getElementById('edit-status').value);
+    fd.append('remark', document.getElementById('edit-remark').value);
+    const url = id ? `/api/person/${id}/update/` : '/api/person/create/';
+    fetch(url, { method: 'POST', body: fd, credentials: 'same-origin' })
+        .then(r => r.json()).then(res => {
+            if (!res.status) { alert(res.error); return; }
+            bootstrap.Modal.getInstance(document.getElementById('editModal')).hide();
+            refresh();
+        });
+}
+
+function delPerson(id, code) {
+    if (!confirm(`确定删除 ${code}？`)) return;
+    fetch(`/api/person/${id}/delete/`, { method: 'POST', credentials: 'same-origin' })
+        .then(r => r.json()).then(refresh);
+}
+
+let faceStream = null;
+let capturedFace = null;
+
+function stopFaceCamera() {
+    if (faceStream) { faceStream.getTracks().forEach(t => t.stop()); faceStream = null; }
+    document.getElementById('face-video').srcObject = null;
+}
+
+async function startFaceCamera() {
+    stopFaceCamera();
+    capturedFace = null;
+    const video = document.getElementById('face-video');
+    const captureButton = document.getElementById('btn-face-capture');
+    const status = document.getElementById('face-status');
+    video.classList.remove('d-none');
+    document.getElementById('face-preview').innerHTML = '';
+    captureButton.classList.remove('d-none');
+    captureButton.disabled = true;
+    document.getElementById('btn-face-retake').classList.add('d-none');
+    document.getElementById('btn-face-register').disabled = true;
+    status.className = 'mt-2 text-muted small';
+    status.textContent = '正在请求摄像头权限，请在浏览器提示中点击“允许”。';
+
+    try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+            throw new Error('请使用最新版 Chrome 或 Edge，并通过 localhost 或 HTTPS 访问。');
+        }
+        faceStream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
+        video.srcObject = faceStream;
+        await video.play();
+        captureButton.disabled = false;
+        status.textContent = '请正对摄像头，确保光线充足且画面中只有一张人脸。';
+    } catch (e) {
+        stopFaceCamera();
+        const message = e.name === 'NotAllowedError'
+            ? '摄像头权限被拒绝，请在浏览器地址栏中允许摄像头权限后重试。'
+            : e.message;
+        status.className = 'mt-2 text-danger small';
+        status.textContent = '摄像头打开失败：' + message;
+    }
+}
+
+function openFace(id, label) {
+    document.getElementById('face-person-id').value = id;
+    document.getElementById('faceTarget').textContent = `为 ${label} 录入人脸（将覆盖旧的）`;
+    new bootstrap.Modal(document.getElementById('faceModal')).show();
+    startFaceCamera();
+}
+
+function captureFace() {
+    const video = document.getElementById('face-video');
+    const canvas = document.getElementById('face-canvas');
+    if (!video.videoWidth || !video.videoHeight) { alert('摄像头尚未就绪，请稍后重试'); return; }
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d').drawImage(video, 0, 0);
+    canvas.toBlob(blob => {
+        if (!blob) { alert('拍照失败，请重试'); return; }
+        capturedFace = new File([blob], 'face-capture.jpg', { type: 'image/jpeg' });
+        document.getElementById('face-preview').innerHTML = `<img src="${canvas.toDataURL('image/jpeg', 0.9)}" class="img-fluid rounded border" style="max-height:360px">`;
+        video.classList.add('d-none');
+        document.getElementById('btn-face-capture').classList.add('d-none');
+        document.getElementById('btn-face-retake').classList.remove('d-none');
+        document.getElementById('btn-face-register').disabled = false;
+        document.getElementById('face-status').textContent = '拍照完成，请确认照片清晰后点击“确认录入”，或点击“重拍”。';
+        stopFaceCamera();
+    }, 'image/jpeg', 0.9);
+}
+
+function registerFace() {
+    const id = document.getElementById('face-person-id').value;
+    if (!capturedFace) { alert('请先拍照'); return; }
+    const fd = new FormData(); fd.append('image', capturedFace);
+    fetch(`/api/face/${id}/register/`, { method: 'POST', body: fd, credentials: 'same-origin' })
+        .then(r => r.json()).then(res => {
+            if (!res.status) { alert(res.error); return; }
+            bootstrap.Modal.getInstance(document.getElementById('faceModal')).hide();
+            alert('✅ 人脸录入成功');
+            refresh();
+        });
+}
+
+document.getElementById('faceModal').addEventListener('hidden.bs.modal', () => {
+    stopFaceCamera();
+    capturedFace = null;
+});
+
+refresh(1);
+</script>
+{% endblock %}

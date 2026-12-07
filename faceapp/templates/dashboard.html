@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}统计看板{% endblock %}
+
+{% block content %}
+<div class="row g-4 mb-4">
+    <div class="col-md-3"><div class="card text-center"><div class="card-body">
+        <div class="text-muted">今日总数</div><div class="display-4 text-primary" id="kpi-total">—</div>
+    </div></div></div>
+    <div class="col-md-3"><div class="card text-center"><div class="card-body">
+        <div class="text-muted">今日成功</div><div class="display-4 text-success" id="kpi-success">—</div>
+    </div></div></div>
+    <div class="col-md-3"><div class="card text-center"><div class="card-body">
+        <div class="text-muted">今日失败</div><div class="display-4 text-danger" id="kpi-fail">—</div>
+    </div></div></div>
+    <div class="col-md-3"><div class="card text-center"><div class="card-body">
+        <div class="text-muted">成功率</div><div class="display-4" id="kpi-rate">—</div>
+    </div></div></div>
+</div>
+
+<div class="row g-4">
+    <div class="col-md-8"><div class="card"><div class="card-header">📈 近 7 天识别趋势</div>
+        <div class="card-body"><div id="trend-chart" style="height:320px"></div></div></div></div>
+    <div class="col-md-4"><div class="card"><div class="card-header">🥧 结果分布</div>
+        <div class="card-body"><div id="pie-chart" style="height:320px"></div></div></div></div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+let trendChart, pieChart;
+
+function loadStats() {
+    fetch('/api/stats/summary/').then(r => r.json()).then(res => {
+        if (!res.status) return;
+        const d = res.data;
+        document.getElementById('kpi-total').textContent = d.today.total;
+        document.getElementById('kpi-success').textContent = d.today.success;
+        document.getElementById('kpi-fail').textContent = d.today.fail;
+        document.getElementById('kpi-rate').textContent = d.today.rate + '%';
+
+        trendChart.setOption({
+            tooltip: { trigger: 'axis' },
+            legend: { data: ['识别总数', '成功数'] },
+            xAxis: { type: 'category', data: d.trend.labels },
+            yAxis: { type: 'value' },
+            series: [
+                { name: '识别总数', type: 'line', smooth: true, data: d.trend.total, itemStyle: { color: '#409EFF' } },
+                { name: '成功数', type: 'line', smooth: true, data: d.trend.success, itemStyle: { color: '#67C23A' } },
+            ]
+        });
+
+        pieChart.setOption({
+            tooltip: { trigger: 'item' },
+            series: [{
+                type: 'pie', radius: ['40%', '70%'],
+                label: { formatter: '{b}: {c}' },
+                data: d.pie
+            }]
+        });
+    });
+}
+
+window.addEventListener('load', () => {
+    trendChart = echarts.init(document.getElementById('trend-chart'));
+    pieChart = echarts.init(document.getElementById('pie-chart'));
+    loadStats();
+    setInterval(loadStats, 30000);
+    window.addEventListener('resize', () => { trendChart.resize(); pieChart.resize(); });
+});
+</script>
+{% endblock %}

@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}人脸识别{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-header bg-primary text-white">📷 人脸识别</div>
+            <div class="card-body text-center">
+                <video id="video" autoplay playsinline class="w-100 rounded border" style="max-height:400px;transform:scaleX(-1)"></video>
+                <canvas id="canvas" class="d-none"></canvas>
+                <div class="mt-3">
+                    <button id="btn-start" class="btn btn-success">打开摄像头</button>
+                    <button id="btn-capture" class="btn btn-primary" disabled>📸 抓拍识别</button>
+                    <button id="btn-stop" class="btn btn-secondary" disabled>关闭</button>
+                </div>
+                <div id="camera-status" class="mt-2 text-muted small">
+                    请正对摄像头，光线充足，人脸在画面中占比约 1/4
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-header bg-info text-white">🎯 识别结果</div>
+            <div class="card-body text-center" id="result-box">
+                <div class="text-muted py-5">等待抓拍...</div>
+            </div>
+        </div>
+
+        <div class="card mt-3">
+            <div class="card-header">⚡ 快速测试</div>
+            <div class="card-body">
+                <div class="input-group">
+                    <input type="file" id="file-test" class="form-control" accept="image/*">
+                    <button class="btn btn-outline-primary" id="btn-upload-test">上传识别</button>
+                </div>
+                <small class="text-muted">不上传时也可以直接用摄像头抓拍</small>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+let stream = null;
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+document.getElementById('btn-start').onclick = async () => {
+    const startButton = document.getElementById('btn-start');
+    const status = document.getElementById('camera-status');
+    startButton.disabled = true;
+    startButton.textContent = '正在打开...';
+    status.className = 'mt-2 text-muted small';
+    status.textContent = '正在请求摄像头权限，请在浏览器提示中点击“允许”。';
+
+    try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+            throw new Error('请使用最新版 Chrome 或 Edge，并通过 localhost 或 HTTPS 访问。');
+        }
+        stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
+        video.srcObject = stream;
+        await video.play();
+        startButton.textContent = '摄像头已打开';
+        document.getElementById('btn-capture').disabled = false;
+        document.getElementById('btn-stop').disabled = false;
+        status.textContent = '摄像头已开启，请正对摄像头，光线充足，人脸在画面中占比约 1/4';
+    } catch (e) {
+        if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+        video.srcObject = null;
+        startButton.disabled = false;
+        startButton.textContent = '打开摄像头';
+        const messages = {
+            NotAllowedError: '摄像头权限被拒绝。请点击地址栏左侧的摄像头或锁图标，将权限设为“允许”后刷新重试。',
+            NotFoundError: '未检测到摄像头，请确认设备已连接并启用。',
+            NotReadableError: '摄像头无法读取，可能正被其他应用占用，请关闭其他应用后重试。',
+        };
+        const message = messages[e.name] || e.message;
+        status.className = 'mt-2 text-danger small';
+        status.textContent = '摄像头打开失败：' + message;
+        alert('摄像头打开失败：' + message);
+    }
+};
+
+document.getElementById('btn-stop').onclick = () => {
+    if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+    video.srcObject = null;
+    const startButton = document.getElementById('btn-start');
+    startButton.disabled = false;
+    startButton.textContent = '打开摄像头';
+    document.getElementById('btn-capture').disabled = true;
+    document.getElementById('btn-stop').disabled = true;
+    const status = document.getElementById('camera-status');
+    status.className = 'mt-2 text-muted small';
+    status.textContent = '请正对摄像头，光线充足，人脸在画面中占比约 1/4';
+};
+
+document.getElementById('btn-capture').onclick = () => {
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    ctx.drawImage(video, 0, 0);
+    canvas.toBlob(blob => {
+        uploadAndRecognize(new File([blob], 'capture.jpg', { type: 'image/jpeg' }));
+    }, 'image/jpeg', 0.9);
+};
+
+document.getElementById('btn-upload-test').onclick = () => {
+    const file = document.getElementById('file-test').files[0];
+    if (!file) { alert('请先选图片'); return; }
+    uploadAndRecognize(file);
+};
+
+function uploadAndRecognize(file) {
+    showResult({ loading: true });
+    const fd = new FormData();
+    fd.append('image', file);
+    fetch('/api/face/recognize/', { method: 'POST', body: fd, credentials: 'same-origin' })
+        .then(r => r.json())
+        .then(res => showResult(res))
+        .catch(err => showResult({ error: err.message }));
+}
+
+function showResult(res) {
+    const box = document.getElementById('result-box');
+    if (res.loading) { box.innerHTML = '<div class="text-muted py-5">⏳ 识别中...</div>'; return; }
+    if (res.error) { box.innerHTML = `<div class="alert alert-danger">${res.error}</div>`; return; }
+    if (!res.status) { box.innerHTML = `<div class="alert alert-warning">${res.error}</div>`; return; }
+
+    const d = res.data;
+    const cls = {
+        success: 'alert-success', low: 'alert-warning', unmatched: 'alert-danger',
+        no_face: 'alert-secondary', multi_face: 'alert-secondary', too_small: 'alert-secondary',
+    }[d.result] || 'alert-info';
+
+    let html = `<div class="alert ${cls}">
+        <h4 class="alert-heading">${d.message}</h4>`;
+    if (d.person) {
+        html += `<hr><div class="text-start">
+            <div><b>编号：</b>${d.person.code}</div>
+            <div><b>姓名：</b>${d.person.name}</div>
+            <div><b>部门：</b>${d.person.department}</div>
+            <div><b>人脸距离：</b>${d.distance !== null ? d.distance.toFixed(4) : '-'}</div>
+        </div>`;
+    } else if (d.distance !== null) {
+        html += `<div>人脸距离：${d.distance.toFixed(4)}</div>`;
+    }
+    html += `</div><small class="text-muted">记录 ID：${d.log_id}</small>`;
+    box.innerHTML = html;
+}
+</script>
+{% endblock %}
